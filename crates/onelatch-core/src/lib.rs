@@ -257,6 +257,62 @@ pub fn gateway_args(
     ]
 }
 
+/// PIDs listening on `port` in Windows `netstat -ano -p TCP` output.
+/// Used to clear only the stale gateway holding our port — never every
+/// process with the same image name, and never an unrelated listener
+/// (the caller still verifies the image name before killing).
+pub fn parse_netstat_listening_pids(output: &str, port: u16) -> Vec<u32> {
+    let suffix = format!(":{port}");
+    let mut pids: Vec<u32> = Vec::new();
+    for line in output.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        // TCP  <local>  <foreign>  LISTENING  <pid>
+        if cols.len() < 5 || !cols[0].eq_ignore_ascii_case("TCP") {
+            continue;
+        }
+        if !cols[1].ends_with(&suffix) || !cols[3].eq_ignore_ascii_case("LISTENING") {
+            continue;
+        }
+        if let Ok(pid) = cols[4].parse::<u32>() {
+            if pid != 0 && !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+/// `icacls` arguments that lock the persistent key file down to the
+/// current Windows user only: inherited permissions (which on a shared
+/// or family PC can include other local accounts) are removed and the
+/// user is granted full control. The key file is a password — anyone
+/// who can read it can reach the workspace through the private link.
+/// Returns None for a domain/user that cannot be a plain Windows
+/// principal, so a malformed environment value can never smuggle extra
+/// icacls syntax (grant lists, other principals) into the argument.
+pub fn icacls_restrict_args(key_file: &Path, domain: &str, user: &str) -> Option<Vec<String>> {
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '$')
+            })
+    };
+    if !plain(user) || (!domain.is_empty() && !plain(domain)) {
+        return None;
+    }
+    let principal = if domain.is_empty() {
+        user.to_string()
+    } else {
+        format!("{domain}\\{user}")
+    };
+    Some(vec![
+        key_file.to_string_lossy().into_owned(),
+        "/inheritance:r".into(),
+        "/grant:r".into(),
+        format!("{principal}:F"),
+    ])
+}
+
 pub fn funnel_args(port: u16) -> Vec<String> {
     vec![
         "tailscale".into(),
@@ -521,6 +577,47 @@ mod tests {
         // Legacy tag-only stamp forces one verified re-download.
         assert!(!cache_is_trusted("v0.8.1", b"gateway-bytes"));
         assert!(!cache_is_trusted("", b"gateway-bytes"));
+    }
+
+    #[test]
+    fn netstat_pids_only_listening_on_our_port() {
+        let out = "\
+  TCP    127.0.0.1:3006         0.0.0.0:0              LISTENING       4242
+  TCP    127.0.0.1:3006         127.0.0.1:51000        ESTABLISHED     4242
+  TCP    [::1]:3006             [::]:0                 LISTENING       4242
+  TCP    0.0.0.0:30060          0.0.0.0:0              LISTENING       777
+  TCP    127.0.0.1:8080         0.0.0.0:0              LISTENING       888
+  UDP    127.0.0.1:3006         *:*                                    999
+  TCP    127.0.0.1:3006         0.0.0.0:0              LISTENING       0
+";
+        assert_eq!(parse_netstat_listening_pids(out, 3006), vec![4242]);
+        assert_eq!(parse_netstat_listening_pids("", 3006), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn icacls_args_lock_key_to_current_user() {
+        let args = icacls_restrict_args(Path::new("secret.key"), "MYPC", "vahid").unwrap();
+        assert_eq!(
+            args,
+            vec!["secret.key", "/inheritance:r", "/grant:r", "MYPC\\vahid:F"]
+        );
+        // No domain (local account) still works.
+        assert_eq!(
+            icacls_restrict_args(Path::new("k"), "", "vahid").unwrap()[3],
+            "vahid:F"
+        );
+        // Anything that could inject icacls syntax is refused outright.
+        for bad in ["", "a:b", "a,b", "a\\b", "a/b", "a\"b", "a|b", "a\nb"] {
+            assert_eq!(
+                icacls_restrict_args(Path::new("k"), "MYPC", bad),
+                None,
+                "user {bad:?} must be rejected"
+            );
+        }
+        assert_eq!(
+            icacls_restrict_args(Path::new("k"), "evil:domain", "vahid"),
+            None
+        );
     }
 
     #[test]

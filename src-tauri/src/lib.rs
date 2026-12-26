@@ -26,8 +26,9 @@ async fn start_setup(
     app: tauri::AppHandle,
     state: tauri::State<'_, pipeline::Shared>,
     folder: String,
+    read_only: bool,
 ) -> Result<(), String> {
-    pipeline::run(app, state.inner().clone(), folder).await
+    pipeline::run(app, state.inner().clone(), folder, read_only).await
 }
 
 #[tauri::command]
@@ -152,6 +153,39 @@ fn window_hide(window: tauri::Window) {
 }
 
 #[tauri::command]
+fn doctor(state: tauri::State<'_, pipeline::Shared>) -> Vec<(String, bool, String)> {
+    pipeline::doctor(&state)
+}
+
+#[tauri::command]
+async fn check_update() -> String {
+    // Notify-only update check against the official GitHub releases.
+    let current = env!("CARGO_PKG_VERSION");
+    let client = reqwest::Client::new();
+    let resp = client
+        .get("https://api.github.com/repos/vahidvl/GemiChain/releases/latest")
+        .header("User-Agent", "GemiChain")
+        .send().await;
+    if let Ok(resp) = resp {
+        if let Ok(json) = resp.json::<serde_json::Value>().await {
+            if let Some(tag) = json["tag_name"].as_str() {
+                let latest = tag.trim_start_matches('v');
+                if latest != current {
+                    return format!("GemiChain v{latest} is available on GitHub");
+                }
+                return "You have the latest version".into();
+            }
+        }
+    }
+    "Could not check for updates".into()
+}
+
+#[tauri::command]
+fn rotate_key(state: tauri::State<'_, pipeline::Shared>) {
+    pipeline::rotate_key(&state);
+}
+
+#[tauri::command]
 fn stop_gateway(state: tauri::State<'_, pipeline::Shared>) {
     pipeline::stop(&state);
 }
@@ -175,10 +209,16 @@ pub fn run() {
             open_gemini,
             chrome_profiles,
             stop_gateway,
+            doctor,
+            rotate_key,
+            check_update,
             window_minimize,
             window_hide
         ])
         .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_size(tauri::LogicalSize::new(520.0, 920.0));
+            }
             // ---- system tray: tooltip, menu, click-to-open ----
             let open = MenuItem::with_id(app, "open", "Open GemiChain", true, None::<&str>)?;
             let copy = MenuItem::with_id(app, "copy", "Copy private link", true, None::<&str>)?;

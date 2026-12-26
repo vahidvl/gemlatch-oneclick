@@ -170,15 +170,67 @@ input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
 .dot{width:22px;height:22px;border-width:1.5px;font-size:12px}
 .step{padding:7px 10px}
 
-#picker,#profiles{position:fixed;inset:0;background:rgba(20,33,61,.38);display:none;place-items:center;z-index:70;backdrop-filter:blur(3px)}
-#picker.show,#profiles.show{display:grid}
+#picker,#profiles,#doctor{position:fixed;inset:0;background:rgba(20,33,61,.38);display:none;place-items:center;z-index:70;backdrop-filter:blur(3px)}
+#picker.show,#profiles.show,#doctor.show{display:grid}
 #profile-list{max-height:56vh;overflow-y:auto;padding-right:4px}
 #picker .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
-#profiles .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
-#picker h3,#profiles h3{font-size:17px;margin-bottom:6px}
+#doctor .box,#profiles .box{background:#fff;border-radius:20px;padding:24px;width:340px;box-shadow:0 24px 60px -20px rgba(16,32,64,.45);animation:pop .35s cubic-bezier(.34,1.56,.64,1)}
+#picker h3,#profiles h3,#doctor h3{font-size:17px;margin-bottom:6px}
 #picker p,#profiles p{color:var(--sub);font-size:13.5px;line-height:1.5;margin-bottom:16px}
 #picker button,#profiles button{display:block;width:100%;text-align:left;padding:13px 16px;margin-top:8px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:15px;font-weight:600;color:var(--ink)}
 #picker button:hover,#profiles button:hover{border-color:#b9d2f7;background:#f4f8ff}
+.recent{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.readonly{display:flex;align-items:center;gap:8px;font-size:13.5px;color:#62748f;margin:4px 0 12px;cursor:pointer}
+.mt10{margin-top:10px}.mt16{margin-top:16px}
+#doctor-list{max-height:56vh;overflow-y:auto}
+.doc-row{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #eef1f6;text-align:left}
+.doc-ok{color:#22a94e;font-weight:800}.doc-bad{color:#e8710a;font-weight:800}
+.doc-label{font-size:14.5px}
+.doc-detail{display:block;color:#62748f;font-size:12.5px;margin-top:2px}
+/* Compact premium rhythm — everything fits 520x800, no clipping */
+.screen{gap:10px;padding:16px 22px 18px}
+.logo{width:38px;height:38px}
+h1{font-size:24px}
+.subtitle{font-size:13.5px}
+.note{padding:10px 14px;font-size:13px;line-height:1.4}
+.card{padding:12px}
+.card h3{font-size:15px;margin-bottom:8px}
+input[type=text]{padding:11px 13px;font-size:14.5px}
+.ghost{padding:11px 16px;font-size:14px;border-radius:11px}
+.primary{padding:12px;font-size:16.5px;border-radius:14px}
+.meta{font-size:12.5px}
+.step{padding:4px 10px}
+.step .t{font-size:14.5px;padding-top:2px}
+.dot{width:21px;height:21px;font-size:12px}
+.next h4{font-size:14px;padding:9px 14px}
+.lead{font-size:14px;line-height:1.45}
+.status div{padding:5px 0;font-size:14px}
+.big-check{width:76px;height:76px;font-size:38px;margin:2px auto 0;
+  background:radial-gradient(circle at 32% 28%,#5eead4 0%,#22c55e 42%,#15803d 100%);
+  box-shadow:0 16px 36px -8px rgba(21,128,61,.55),0 0 0 10px rgba(34,197,94,.10),0 0 0 22px rgba(34,197,94,.05),inset 0 2px 3px rgba(255,255,255,.55),inset 0 -6px 12px rgba(0,0,0,.18)}
+.big-check-img{width:92px;height:92px;margin:2px auto 0;display:block;filter:drop-shadow(0 14px 24px rgba(21,128,61,.35))}
+.screen.on .big-check-img{animation:pop .5s cubic-bezier(.34,1.56,.64,1)}
+.screen{padding-top:54px}
+.big-check-img{align-self:center}
+.big-check-img{margin-left:auto;margin-right:auto;align-self:auto}
+/* folder icon never overlaps the path */
+.gc8 input.gc10{padding-left:42px}
+/* check: bigger, higher, dead center */
+#s-done .spacer:first-child{flex:.12}
+.big-check-img{width:128px;height:128px}
+/* page 2 redesign */
+#s-setup{gap:14px}
+#s-setup h1{font-size:26px}
+#steps{background:#fff;border:1px solid #e2e8f2;border-radius:18px;padding:14px 16px;
+  box-shadow:0 1px 2px rgba(16,32,64,.04),0 14px 34px -20px rgba(16,32,64,.22)}
+#steps .step{padding:11px 10px;border-radius:14px}
+#steps .dot{width:27px;height:27px;font-size:14px}
+#steps .step .t{font-size:15.5px;font-weight:600}
+#steps .step.pending .t{font-weight:500}
+#steps .step .h{font-size:13px}
+.bar{height:10px;border-radius:6px}
+.counts{font-size:13.5px;font-weight:600}
+#s-done .row .ghost{flex:1}
 </style>
 </head>
 <body>
@@ -207,6 +259,9 @@ input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
     </div>
     <div class="hint">Gemini can read and write files only in this folder. <span class="gc11">ⓘ</span></div>
   </div>
+  <div id="recent" class="recent"></div>
+  <label class="readonly">
+    <input type="checkbox" id="readonly"> Read-only — Gemini can look, never change files</label>
   <button class="primary" id="connect">Connect Gemini&nbsp; →</button>
   <div class="meta">About 2 minutes&nbsp; ·&nbsp; Free&nbsp; ·&nbsp; Safe mode on</div>
   <div class="card next">
@@ -232,7 +287,7 @@ input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
 <!-- 3 · CONNECTED -->
 <section class="screen" id="s-done">
   <div class="spacer"></div>
-  <div class="big-check">✓</div>
+  <img class="big-check-img" src="check.png" alt="">
   <h1 class="center">You're connected</h1>
   <p class="lead">Your private link is already copied. We opened Gemini for
     you — just paste it there and save.</p>
@@ -251,10 +306,19 @@ input[type=text]{box-shadow:inset 0 1px 2px rgba(16,32,64,.04)}
     <button class="ghost gc14" id="restart">↻&nbsp; Restart</button>
     <button class="ghost gc15" id="stop">■&nbsp; Stop</button>
   </div>
+  <div class="row mt10">
+    <button class="ghost" id="doctor-btn">🩺&nbsp; Check connection</button>
+    <button class="ghost" id="rotate-btn">🔑&nbsp; New private link</button>
+  </div>
   <div class="meta">🛡&nbsp; Gemini asks your permission before every change.</div>
   <div class="spacer"></div>
 </section>
 
+<div id="doctor"><div class="box">
+<h3>Connection check</h3>
+<div id="doctor-list"></div>
+<button class="primary mt16" id="doctor-close">Done</button>
+</div></div>
 <div id="toast"></div>
 <div id="picker"><div class="box">
 <h3>Open Gemini in which browser?</h3>
@@ -341,7 +405,15 @@ async function connect(){
   STEPS.forEach(([k])=> state[k] = k==="folder" ? "done" : "pending");
   renderSteps(); show("setup");
   try {
-    await invoke("start_setup", { folder });
+    await invoke("start_setup", { folder, readOnly: $("readonly").checked });
+    const recent = JSON.parse(localStorage.getItem("recent_folders") || "[]")
+      .filter(f => f !== folder); recent.unshift(folder);
+    localStorage.setItem("recent_folders", JSON.stringify(recent.slice(0, 4))); renderRecent();
+const folderInput = $("folder");
+const showPathEnd = () => { folderInput.scrollLeft = folderInput.scrollWidth; };
+folderInput.addEventListener("blur", showPathEnd);
+folderInput.addEventListener("change", showPathEnd);
+setTimeout(showPathEnd, 50);
     $("masked").value = await invoke("masked_url");
     $("folder-name").textContent = folder.split(/[\\/]/).filter(Boolean).pop();
     show("done");
@@ -418,6 +490,47 @@ $("ask-yes").onclick = async () => {
   try { await window.__TAURI__.autostart.enable(); toast("✓ Will run at startup"); }
   catch(e){ toast("Could not enable startup", "error"); }
 };
+$("doctor-btn").onclick = async () => {
+  const list = $("doctor-list"); list.innerHTML = "Checking…";
+  $("doctor").classList.add("show");
+  try {
+    const checks = await invoke("doctor");
+    list.innerHTML = "";
+    checks.forEach(([label, ok, detail]) => {
+      const row = document.createElement("div");
+      row.className = "doc-row";
+      row.innerHTML = `<span class="${ok ? "doc-ok" : "doc-bad"}">${ok ? "✓" : "!"}</span>
+        <span><b class="doc-label">${label}</b>
+        <small class="doc-detail">${detail}</small></span>`;
+      list.appendChild(row);
+    });
+  } catch(e){ list.textContent = String(e); }
+};
+$("rotate-btn").onclick = async () => {
+  if (!confirm("Create a new private link? The old link will stop working and you will paste the new one in Gemini once.")) return;
+  await invoke("rotate_key");
+  toast("Old link cancelled — press Connect for your new link");
+  show("start");
+};
+$("doctor-close").onclick = () => $("doctor").classList.remove("show");
+function renderRecent(){
+  const box = $("recent"); box.innerHTML = "";
+  JSON.parse(localStorage.getItem("recent_folders") || "[]").forEach(f => {
+    const chip = document.createElement("button");
+    chip.textContent = "📁 " + f.split(/[\\/]/).filter(Boolean).pop();
+    chip.title = f;
+    chip.style.cssText = "padding:6px 12px;border:1px solid #d9e4f2;border-radius:999px;background:#f7faff;font-size:12.5px;font-weight:600;color:#1c2f4d;cursor:pointer";
+    chip.onclick = () => { $("folder").value = f; localStorage.setItem("folder", f); };
+    box.appendChild(chip);
+  });
+}
+renderRecent();
+const folderInput = $("folder");
+const showPathEnd = () => { folderInput.scrollLeft = folderInput.scrollWidth; };
+folderInput.addEventListener("blur", showPathEnd);
+folderInput.addEventListener("change", showPathEnd);
+setTimeout(showPathEnd, 50);
+invoke("check_update").then(msg => { if (msg.includes("available")) toast("⬆ " + msg); }).catch(() => {});
 $("win-min").onclick=()=>invoke("window_minimize");
 $("win-close").onclick=()=>invoke("window_hide");
 </script>

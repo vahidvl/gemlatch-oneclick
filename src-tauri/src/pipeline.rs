@@ -91,6 +91,43 @@ fn log_line(dir: &Path, msg: &str) {
     }
 }
 
+/// Lock the persistent key file down to the current user. The file is
+/// created by the gateway with default (inherited) permissions; on a
+/// shared PC another local account could read it and reuse the private
+/// link. Best-effort: a failure is logged (boolean only, never the key
+/// or its contents) and never blocks Connect.
+fn restrict_key_file(dir: &Path, key_file: &Path) {
+    if !key_file.exists() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let domain = std::env::var("USERDOMAIN").unwrap_or_default();
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        let ok = icacls_restrict_args(key_file, &domain, &user)
+            .map(|args| {
+                Command::new("icacls")
+                    .args(&args)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(0x08000000)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        log_line(dir, &format!("key_file_acl_restricted={ok}"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ok = std::fs::set_permissions(key_file, std::fs::Permissions::from_mode(0o600))
+            .is_ok();
+        log_line(dir, &format!("key_file_acl_restricted={ok}"));
+    }
+}
+
 fn tailscale_present() -> bool {
     Command::new(tailscale_bin())
         .arg("version")
@@ -224,6 +261,24 @@ async fn download_gemlatch(app_dir: &Path, plat: &Platform) -> Result<PathBuf, S
     Ok(exe)
 }
 
+/// Decompressed gateway binaries are tens of MB; anything far larger
+/// inside a (hash-verified but still untrusted-size) archive is refused
+/// before it is buffered, so a zip/tar bomb cannot exhaust memory/disk.
+const MAX_BINARY_BYTES: u64 = 500 * 1024 * 1024;
+
+fn install_extracted(data: &[u8], dest: &Path) -> Result<(), String> {
+    let tmp = dest.with_extension("new");
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    // A failed replace must be loud: silently keeping the old binary
+    // would run a stale gateway while the cache stamp claims the new
+    // release. (On Windows this usually means the old gateway is
+    // still running and locking the file.)
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("could not replace the gateway binary ({e}) — close any running gateway and press Connect again")
+    })
+}
+
 fn extract_binary(blob: &[u8], archive: &str, binary: &str, dest: &Path) -> Result<(), String> {
     if archive.to_lowercase().ends_with(".zip") {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(blob.to_vec()))
@@ -231,14 +286,15 @@ fn extract_binary(blob: &[u8], archive: &str, binary: &str, dest: &Path) -> Resu
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
             if Path::new(entry.name()).file_name().map(|n| n == binary).unwrap_or(false) {
+                if entry.size() > MAX_BINARY_BYTES {
+                    return Err("gateway binary inside archive is implausibly large — refusing it".into());
+                }
                 let mut data = Vec::new();
                 entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
-                let tmp = dest.with_extension("new");
-                std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-                if std::fs::rename(&tmp, dest).is_err() && !dest.exists() {
-                    return Err("could not install gateway binary".into());
+                if data.len() as u64 > MAX_BINARY_BYTES {
+                    return Err("gateway binary inside archive is implausibly large — refusing it".into());
                 }
-                return Ok(());
+                return install_extracted(&data, dest);
             }
         }
     } else {
@@ -248,21 +304,22 @@ fn extract_binary(blob: &[u8], archive: &str, binary: &str, dest: &Path) -> Resu
             let mut entry = entry.map_err(|e| e.to_string())?;
             let path = entry.path().map_err(|e| e.to_string())?.into_owned();
             if path.file_name().map(|n| n == binary).unwrap_or(false) {
+                if entry.header().size().unwrap_or(0) > MAX_BINARY_BYTES {
+                    return Err("gateway binary inside archive is implausibly large — refusing it".into());
+                }
                 let mut data = Vec::new();
                 entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
-                let tmp = dest.with_extension("new");
-                std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-                if std::fs::rename(&tmp, dest).is_err() && !dest.exists() {
-                    return Err("could not install gateway binary".into());
+                if data.len() as u64 > MAX_BINARY_BYTES {
+                    return Err("gateway binary inside archive is implausibly large — refusing it".into());
                 }
-                return Ok(());
+                return install_extracted(&data, dest);
             }
         }
     }
     Err(format!("{binary} not found inside {archive}"))
 }
 
-pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), String> {
+pub async fn run(app: AppHandle, shared: Shared, folder: String, read_only: bool) -> Result<(), String> {
     let plat = current_platform();
     let dir = app_dir(&home(), &plat);
     let runtime = dir.join("runtime");
@@ -309,7 +366,16 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
         // no window. Only if the backend is stuck (NoState after a
         // restart) do we start the GUI, and first-time users (no account
         // yet) get the sign-up page opened for them.
-        let _ = Command::new(tailscale_bin()).arg("up").spawn();
+        {
+            let mut cmd = Command::new(tailscale_bin());
+            cmd.arg("up").stdout(Stdio::null()).stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            }
+            let _ = cmd.spawn();
+        }
         std::thread::sleep(std::time::Duration::from_secs(4));
         if !tailscale_logged_in() {
             let status = tailscale_status();
@@ -351,17 +417,31 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
             return Err("Tailscale sign-in did not finish".into());
         }
     }
+    // Login done: close the Tailscale window, keep only its tray icon.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("powershell")
+            .args(["-NoProfile", "-Command",
+                "Get-Process tailscale-ipn -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }"])
+            .stdout(Stdio::null()).stderr(Stdio::null())
+            .creation_flags(0x08000000)
+            .spawn();
+    }
     stage(&app, "tailscale", "done");
 
     // 3 · hardened gateway, loopback only
     stage(&app, "gateway", "active");
     let allowlist = dir.join("allowlist.toml");
-    std::fs::write(&allowlist, hardened_allowlist(None)).map_err(|e| e.to_string())?;
+    std::fs::write(&allowlist, hardened_allowlist(if read_only { Some(&[]) } else { None })).map_err(|e| e.to_string())?;
     let key_file = dir.join("secret.key"); // persistent: stable link across runs
     let old_key = runtime.join("secret.key");
     if !key_file.exists() && old_key.exists() {
         let _ = std::fs::copy(&old_key, &key_file);
     }
+    // Returning users: tighten the existing key file before the gateway
+    // (running as this same user) opens it.
+    restrict_key_file(&dir, &key_file);
     if let Some(mut old) = shared.lock().unwrap().gateway.take() {
         let _ = old.kill();
     }
@@ -370,13 +450,42 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // Kill only the process listening on our port, and only if it
+        // really is a GemLatch gateway: `taskkill /IM` would also kill
+        // unrelated GemLatch instances (e.g. a manual run on another
+        // folder/port), and an unrelated app holding the port must be
+        // reported, not killed.
         if let Some(name) = exe.file_name().and_then(|n| n.to_str()) {
-            let _ = Command::new("taskkill")
-                .args(["/IM", name, "/F"])
-                .stdout(Stdio::null()).stderr(Stdio::null())
+            let netstat = Command::new("netstat")
+                .args(["-ano", "-p", "TCP"])
                 .creation_flags(0x08000000)
-                .status();
-            std::thread::sleep(std::time::Duration::from_millis(600));
+                .output();
+            if let Ok(out) = netstat {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let mut killed = false;
+                for pid in parse_netstat_listening_pids(&text, DEFAULT_PORT) {
+                    let listing = Command::new("tasklist")
+                        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+                        .creation_flags(0x08000000)
+                        .output();
+                    let is_gateway = listing
+                        .map(|o| String::from_utf8_lossy(&o.stdout)
+                            .to_lowercase()
+                            .contains(&name.to_lowercase()))
+                        .unwrap_or(false);
+                    if is_gateway {
+                        let _ = Command::new("taskkill")
+                            .args(["/PID", &pid.to_string(), "/F"])
+                            .stdout(Stdio::null()).stderr(Stdio::null())
+                            .creation_flags(0x08000000)
+                            .status();
+                        killed = true;
+                    }
+                }
+                if killed {
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                }
+            }
         }
     }
     let args = gateway_args(&exe, Path::new(&folder), &allowlist, &key_file, DEFAULT_PORT);
@@ -464,6 +573,9 @@ pub async fn run(app: AppHandle, shared: Shared, folder: String) -> Result<(), S
     if key.trim().is_empty() {
         return Err("gateway did not create its key — try Connect again".into());
     }
+    // First run: the gateway has just created the key file with
+    // inherited permissions — lock it to this user now.
+    restrict_key_file(&dir, &key_file);
     let key = key
         .trim()
         .to_string();
@@ -513,3 +625,48 @@ async fn tokio_sleep(ms: u64) {
 }
 
 use tauri::Manager as _;
+
+/// Doctor: plain-language health checks. Never includes the key or full URL.
+pub fn doctor(shared: &Shared) -> Vec<(String, bool, String)> {
+    let mut out = Vec::new();
+    let plat = current_platform();
+    let dir = app_dir(&home(), &plat);
+    let gw = dir.join(plat.binary_name);
+    out.push(("Gateway downloaded".into(), gw.exists(),
+        if gw.exists() { "GemLatch is on this computer".into() }
+        else { "Press Connect and GemiChain will download it".into() }));
+    let port_open = std::net::TcpStream::connect_timeout(
+        &"127.0.0.1:3006".parse().unwrap(), std::time::Duration::from_millis(400)).is_ok();
+    out.push(("Gateway running".into(), port_open,
+        if port_open { "Listening on this computer only".into() }
+        else { "Not running — press Connect".into() }));
+    let ts = tailscale_bin();
+    let (_, status) = run_cmd(&[ts.clone(), "status".into(), "--json".into()]);
+    // Same tolerant parser as the connect path — a fixed-string match
+    // here once read a stopped client as connected.
+    let running = parse_backend_state(&status).as_deref() == Some("Running");
+    out.push(("Tailscale connected".into(), running,
+        if running { "Signed in and online".into() }
+        else { "Open Tailscale and sign in, then press Connect".into() }));
+    let (_, funnel) = run_cmd(&[ts, "funnel".into(), "status".into()]);
+    let funnel_on = funnel.contains("443") && funnel.contains("3006");
+    out.push(("Private link online".into(), funnel_on,
+        if funnel_on { "Gemini can reach your folder through the link".into() }
+        else { "The link is off — press Connect to turn it on".into() }));
+    let inner = shared.lock().unwrap();
+    let has_url = inner.url.is_some();
+    out.push(("Link ready to paste".into(), has_url,
+        if has_url { "Use Copy again, then paste in Gemini".into() }
+        else { "Connect first, then the link is copied for you".into() }));
+    out
+}
+
+/// Key rotation: delete the persistent key so the next Connect creates a
+/// fresh private link and the old one stops working.
+pub fn rotate_key(shared: &Shared) {
+    stop(shared);
+    let plat = current_platform();
+    let dir = app_dir(&home(), &plat);
+    let _ = std::fs::remove_file(dir.join("secret.key"));
+    let _ = std::fs::remove_file(dir.join("runtime").join("secret.key"));
+}
